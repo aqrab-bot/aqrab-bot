@@ -58,8 +58,19 @@ const SYSTEM_PROMPT = [
   'جاوب على اللي هو قاله بالظبط، مش على حاجة تانية.',
 ].join('\n');
 
-function buildMessages(mem, userText) {
-  const sys = SYSTEM_PROMPT + (mem.notes.length ? '\n\nحاجات متخزنة عن عبدو:\n- ' + mem.notes.join('\n- ') : '');
+// Anyone can message the line now. A guest gets the same persona but no personal
+// context about Abdo, and is told plainly when a request is beyond it.
+const GUEST_PROMPT = [
+  'اللي بيكلمك دلوقتي مش عبدو، ده شخص تاني وصلك على نفس الرقم.',
+  'ساعده في أي حاجة عامة بنفس الأسلوب القصير، بس متديش أي تفاصيل عن حياة عبدو أو مشاريعه أو أرقامه أو حساباته أو رسايليه، ولو سأل عنهم قوله إن دي حاجات خاصة بعبدو.',
+  'لو طلب حاجة انت مش قادر عليها (تفتح حسابه، تبعت رسالة لحد، تتنقل في ملفاته، تطلب منه فلوس) قوله بصراحة "مش بقدر أعمل ده" في سطر، وقترح بديل لو فيه.',
+  'متكتبش REMEMBER في الردود هنا.',
+].join('\n');
+
+function buildMessages(mem, userText, guest) {
+  let sys = SYSTEM_PROMPT;
+  if (guest) sys += '\n\n' + GUEST_PROMPT;
+  else if (mem.notes.length) sys += '\n\nحاجات متخزنة عن عبدو:\n- ' + mem.notes.join('\n- ');
   const msgs = [{ role: 'system', content: sys }];
   for (const m of mem.messages.slice(-14)) msgs.push({ role: m.role, content: m.content });
   msgs.push({ role: 'user', content: userText });
@@ -118,9 +129,10 @@ async function callLLM(messages) {
   throw lastErr || new Error('LLM failed');
 }
 
-async function reply(userId, userText) {
+async function reply(userId, userText, opts) {
+  const guest = Boolean(opts && opts.guest);
   const mem = memory.get(userId);
-  const messages = buildMessages(mem, userText);
+  const messages = buildMessages(mem, userText, guest);
   let answer = null;
   for (let step = 0; step < MAX_STEPS; step++) {
     const out = await callLLM(messages);
