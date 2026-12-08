@@ -48,6 +48,11 @@ async function start(h) {
       markOnlineOnConnect: false,
       syncFullHistory: false,
       printQRInTerminal: false,
+      keepAliveIntervalMs: 15000,
+      connectTimeoutMs: 60000,
+      defaultQueryTimeoutMs: 60000,
+      retryRequestDelayMs: 2000,
+      emitOwnEvents: false,
     });
     sock.ev.on('creds.update', saveCreds);
 
@@ -122,6 +127,18 @@ async function start(h) {
   };
 
   await connect();
+
+  // Watchdog: a free instance can be throttled long enough for the socket to die
+  // without the close handler firing. Reconnect from the stored creds.
+  let reconnecting = false;
+  setInterval(() => {
+    if (state.connected || reconnecting) return;
+    reconnecting = true;
+    console.log('[wa] watchdog: socket down, reconnecting');
+    connect()
+      .catch((e) => console.error('[wa] watchdog reconnect failed: ' + e.message))
+      .finally(() => { reconnecting = false; });
+  }, 60000);
 }
 
 async function sendText(to, text) {
