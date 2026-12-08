@@ -41,7 +41,7 @@ async function start(h) {
       setTimeout(async () => {
         try {
           const code = await sock.requestPairingCode(PHONE);
-          console.log('[pairing-code] ' + code);
+          console.log('[pairing-code] ' + code + ' at ' + new Date().toISOString());
         } catch (e) {
           console.error('[pairing-code] failed: ' + e.message);
         }
@@ -56,11 +56,13 @@ async function start(h) {
         const code = lastDisconnect && lastDisconnect.error && lastDisconnect.error.output
           ? lastDisconnect.error.output.statusCode : 'unknown';
         console.log('[wa] connection closed, code=' + code);
-        if (code === DisconnectReason.loggedOut || code === 401) {
+        const registered = sock.authState && sock.authState.creds && sock.authState.creds.registered;
+        if ((code === DisconnectReason.loggedOut || code === 401) && registered) {
           console.error('[wa] logged out - a new pairing is needed');
           return;
         }
-        setTimeout(() => { connect().catch((e) => console.error('[wa] reconnect failed: ' + e.message)); }, 5000);
+        console.log('[wa] retrying in 10s (registered=' + Boolean(registered) + ')');
+        setTimeout(() => { connect().catch((e) => console.error('[wa] reconnect failed: ' + e.message)); }, 10000);
       }
     });
 
