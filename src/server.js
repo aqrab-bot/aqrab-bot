@@ -58,6 +58,10 @@ const CHAT_HTML = require('./chat-page');
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://localhost');
   try {
+    if (req.method === 'GET' && url.pathname === '/status') {
+      return sendJson(res, 200, { transport: transport.mode, wa: transport.status() });
+    }
+
     if (req.method === 'GET' && (url.pathname === '/health' || url.pathname === '/')) {
       if (url.pathname === '/') return sendHtml(res, 200, CHAT_HTML);
       return sendJson(res, 200, { ok: true, transport: transport.mode, llm: endpoint, model: MODEL });
