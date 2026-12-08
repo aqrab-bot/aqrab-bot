@@ -85,4 +85,33 @@ async function useRemoteAuthState() {
   };
 }
 
-module.exports = { enabled, useRemoteAuthState };
+async function reset() {
+  // Device was removed (401 conflict) or a fresh pairing is needed: drop creds.
+  await cmd(['del', PREFIX + ':creds']);
+  console.log('[wa-store] creds cleared from store');
+  return true;
+}
+
+// One socket per number. Render keeps the old instance alive while the new one
+// starts; two sockets on the same creds make WhatsApp remove the device (401).
+async function acquireLock(id, ttlSeconds) {
+  const url = URL + '/set/' + encodeURIComponent(PREFIX + ':lock') + '/' + encodeURIComponent(id) + '?NX&EX=' + ttlSeconds;
+  const res = await fetch(url, { method: 'POST', headers: { Authorization: 'Bearer ' + TOKEN, 'Content-Type': 'text/plain' }, body: id });
+  if (!res.ok) return false;
+  const j = await res.json().catch(() => ({}));
+  return j && j.result === 'OK';
+}
+async function refreshLock(id, ttlSeconds) {
+  const url = URL + '/set/' + encodeURIComponent(PREFIX + ':lock') + '/' + encodeURIComponent(id) + '?EX=' + ttlSeconds;
+  const res = await fetch(url, { method: 'POST', headers: { Authorization: 'Bearer ' + TOKEN, 'Content-Type': 'text/plain' }, body: id });
+  return res.ok;
+}
+async function releaseLock(id) {
+  const r = await cmd(['get', PREFIX + ':lock']);
+  const holder = r && r.result;
+  if (holder && holder !== id) return false;
+  await cmd(['del', PREFIX + ':lock']);
+  return true;
+}
+
+module.exports = { enabled, useRemoteAuthState, reset, acquireLock, refreshLock, releaseLock };
