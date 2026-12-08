@@ -10,8 +10,10 @@ const PHONE = (process.env.WA_PAIRING_PHONE || '').replace(/\D/g, '');
 
 let sock = null;
 let handlers = {};
+const state = { connected: false, user: null, lastIn: null, lastOut: null, lastError: null, pairingCode: null, pairingCodeAt: null };
 
 function configured() { return true; }
+function status() { return Object.assign({}, state); }
 
 async function start(h) {
   handlers = h || {};
@@ -41,7 +43,9 @@ async function start(h) {
       setTimeout(async () => {
         try {
           const code = await sock.requestPairingCode(PHONE);
-          console.log('[pairing-code] ' + code + ' at ' + new Date().toISOString());
+          state.pairingCode = code;
+          state.pairingCodeAt = new Date().toISOString();
+          console.log('[pairing-code] ' + code + ' at ' + state.pairingCodeAt);
         } catch (e) {
           console.error('[pairing-code] failed: ' + e.message);
         }
@@ -51,10 +55,16 @@ async function start(h) {
     sock.ev.on('connection.update', (u) => {
       const { connection, lastDisconnect, qr } = u;
       if (qr) console.log('[qr] new QR ready (scan from the dedicated phone)');
-      if (connection === 'open') console.log('[wa] connected as ' + (sock.user && sock.user.id));
+      if (connection === 'open') {
+        state.connected = true;
+        state.user = (sock.user && sock.user.id) || null;
+        console.log('[wa] connected as ' + state.user);
+      }
       if (connection === 'close') {
         const code = lastDisconnect && lastDisconnect.error && lastDisconnect.error.output
           ? lastDisconnect.error.output.statusCode : 'unknown';
+        state.connected = false;
+        state.lastError = 'closed code=' + code;
         console.log('[wa] connection closed, code=' + code);
         const registered = sock.authState && sock.authState.creds && sock.authState.creds.registered;
         if ((code === DisconnectReason.loggedOut || code === 401) && registered) {
@@ -77,6 +87,7 @@ async function start(h) {
             || (m.message.extendedTextMessage && m.message.extendedTextMessage.text)
             || '';
           if (!text.trim()) continue;
+          state.lastIn = { at: new Date().toISOString(), from: jid.split('@')[0], text: text.slice(0, 120) };
           if (handlers.onMessage) await handlers.onMessage(jid.split('@')[0], text);
         } catch (e) { console.error('[wa-web] message error: ' + e.message); }
       }
@@ -98,4 +109,4 @@ async function sendText(to, text) {
   return { simulated: false };
 }
 
-module.exports = { start, sendText, configured };
+module.exports = { start, sendText, configured, status };
