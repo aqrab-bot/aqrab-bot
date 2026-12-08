@@ -94,31 +94,41 @@ async function reset() {
 
 // One socket per number. Render keeps the old instance alive while the new one
 // starts; two sockets on the same creds make WhatsApp remove the device (401).
+// Upstash REST: keep the key raw in the path (percent-encoded colons make SET
+// return null and look like a lost lock) and send the value as the body.
+const LOCK_KEY = PREFIX + ':lock';
+
 async function acquireLock(id, ttlSeconds) {
-  const url = URL + '/set/' + encodeURIComponent(PREFIX + ':lock') + '/' + encodeURIComponent(id) + '?NX&EX=' + ttlSeconds;
-  const res = await fetch(url, { method: 'POST', headers: { Authorization: 'Bearer ' + TOKEN, 'Content-Type': 'text/plain' }, body: id });
+  const res = await fetch(URL + '/set/' + LOCK_KEY + '?NX&EX=' + ttlSeconds, {
+    method: 'POST',
+    headers: { Authorization: 'Bearer ' + TOKEN, 'Content-Type': 'text/plain' },
+    body: id,
+  });
   if (res.ok) {
     const j = await res.json().catch(() => ({}));
     if (j && j.result === 'OK') return true;
   }
   // Already ours (restart, reconnect, or watchdog retry inside the same instance).
   try {
-    const cur = await cmd(['get', PREFIX + ':lock']);
-    const holder = cur && cur.result;
-    if (holder === id) { await refreshLock(id, ttlSeconds); return true; }
+    const cur = await fetch(URL + '/get/' + LOCK_KEY, { headers: { Authorization: 'Bearer ' + TOKEN } });
+    const j = await cur.json().catch(() => ({}));
+    if (j && j.result === id) { await refreshLock(id, ttlSeconds); return true; }
   } catch {}
   return false;
 }
 async function refreshLock(id, ttlSeconds) {
-  const url = URL + '/set/' + encodeURIComponent(PREFIX + ':lock') + '/' + encodeURIComponent(id) + '?EX=' + ttlSeconds;
-  const res = await fetch(url, { method: 'POST', headers: { Authorization: 'Bearer ' + TOKEN, 'Content-Type': 'text/plain' }, body: id });
+  const res = await fetch(URL + '/set/' + LOCK_KEY + '?EX=' + ttlSeconds, {
+    method: 'POST',
+    headers: { Authorization: 'Bearer ' + TOKEN, 'Content-Type': 'text/plain' },
+    body: id,
+  });
   return res.ok;
 }
 async function releaseLock(id) {
-  const r = await cmd(['get', PREFIX + ':lock']);
-  const holder = r && r.result;
-  if (holder && holder !== id) return false;
-  await cmd(['del', PREFIX + ':lock']);
+  const r = await fetch(URL + '/get/' + LOCK_KEY, { headers: { Authorization: 'Bearer ' + TOKEN } });
+  const j = await r.json().catch(() => ({}));
+  if (j && j.result && j.result !== id) return false;
+  await fetch(URL + '/del/' + LOCK_KEY, { method: 'POST', headers: { Authorization: 'Bearer ' + TOKEN } });
   return true;
 }
 
