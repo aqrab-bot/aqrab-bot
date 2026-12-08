@@ -1,0 +1,71 @@
+'use strict';
+// Durable auth state for the WhatsApp linked device.
+// When WA_STORE_URL / WA_STORE_TOKEN are set (Upstash Redis REST), the session
+// survives container restarts; otherwise the caller falls back to local files.
+const B = require('baileys');
+const { initAuthCreds, BufferJSON } = B;
+const proto = B.proto || (B.default && B.default.proto);
+
+const URL = (process.env.WA_STORE_URL || '').replace(/\/+$/, '');
+const TOKEN = process.env.WA_STORE_TOKEN || '';
+const PREFIX = process.env.WA_STORE_PREFIX || 'aqrab:wa';
+
+function enabled() { return Boolean(URL && TOKEN); }
+
+async function cmd(parts, body) {
+  const res = await fetch(URL + '/' + parts.map(encodeURIComponent).join('/'), {
+    method: body === undefined ? 'GET' : 'POST',
+    headers: Object.assign({ Authorization: 'Bearer ' + TOKEN },
+      body === undefined ? {} : { 'Content-Type': 'application/json' }),
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  if (!res.ok) throw new Error('auth-store ' + res.status + ' ' + (await res.text()).slice(0, 120));
+  return res.json();
+}
+
+async function getJSON(key) {
+  const r = await cmd(['get', key]);
+  if (!r || r.result == null) return null;
+  try { return JSON.parse(r.result, BufferJSON.reviver); } catch (e) { return null; }
+}
+
+async function setJSON(key, value) {
+  await cmd(['set', key], [JSON.stringify(value, BufferJSON.replacer)]);
+}
+
+async function useRemoteAuthState() {
+  const k = (type, id) => PREFIX + ':' + type + '-' + id;
+  const creds = (await getJSON(PREFIX + ':creds')) || initAuthCreds();
+  const restored = Boolean(creds.me);
+  console.log('[wa-store] loaded creds from store (registered=' + restored + ')');
+  return {
+    restored,
+    state: {
+      creds,
+      keys: {
+        get: async (type, ids) => {
+          const out = {};
+          await Promise.all(ids.map(async (id) => {
+            let v = await getJSON(k(type, id));
+            if (type === 'app-state-sync-key' && v && proto) v = proto.Message.AppStateSyncKeyData.fromObject(v);
+            out[id] = v;
+          }));
+          return out;
+        },
+        set: async (data) => {
+          const jobs = [];
+          for (const type of Object.keys(data)) {
+            for (const id of Object.keys(data[type])) {
+              const v = data[type][id];
+              jobs.push(v ? setJSON(k(type, id), v) : cmd(['del', k(type, id)]));
+            }
+          }
+          await Promise.all(jobs);
+        },
+      },
+    },
+    saveCreds: async () => { await setJSON(PREFIX + ':creds', creds); },
+  };
+}
+
+module.exports = { enabled, useRemoteAuthState };
