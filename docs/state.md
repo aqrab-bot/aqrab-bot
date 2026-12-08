@@ -26,6 +26,17 @@
    reconnect guard, so reconnects stacked. Fixed with a `connecting` flag, one `retryTimer`,
    and `removeAllListeners()` + `end()` before each new socket. Pushed, NOT deployed.
 
+## Latency (solved 2026-12-08 ~22:45 EET)
+- `@cf/meta/llama-3.1-8b-instruct` is DEPRECATED (since 2026-05-30) and errors instantly.
+  Current model: `@cf/openai/gpt-oss-20b`.
+- gpt-oss reasons before answering: 40 s for a one-line reply. `reasoning_effort: 'low'`
+  (set in `src/brain.js` for any gpt-oss model) takes it to ~0.5 s. `max_tokens: 400`.
+- Measured on the live service: 739 ms, 515 ms warm; ~20-25 s first request after the
+  instance was asleep (Render free cold start; the 10-minute keep-warm ping prevents it).
+- The Render env `LLM_API_KEY` had been set to a Cloudflare token ID (invalid), so every
+  reply silently fell back to the keyless model. Real tokens are 53 chars and verify at
+  `GET https://api.cloudflare.com/client/v4/user/tokens/verify`.
+
 ## Open problem
 - After a clean link the socket closes with `code=408` on every reconnect while
   `registered=true` (the store restores the session). 408 = WhatsApp closed the stream
