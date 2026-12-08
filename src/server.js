@@ -5,30 +5,50 @@ const transport = require('./transport');
 
 const PORT = Number(process.env.PORT || 8787);
 const VERIFY_TOKEN = process.env.WA_VERIFY_TOKEN || 'change-me';
-const ALLOWED = (process.env.ALLOWED_NUMBERS || '').split(',').map((s) => s.replace(/\D/g, '')).filter(Boolean);
+// The line answers anyone who messages it. Owner IDs are only used to decide how
+// much personal context the bot may use - not to gate replies.
+const OWNER_IDS = (process.env.OWNER_IDS || '254360932110591,201025652373').split(',').map((s) => s.replace(/\D/g, '')).filter(Boolean);
 
-function isAllowed(id, replyTo) {
-  // WhatsApp may address a DM by linked ID (@lid) with no phone JID in the event,
-  // so the allowlist cannot match it. The bot number is private to one person.
-  if (String(replyTo || '').endsWith('@lid')) {
-    console.log('[allow:lid] no phone JID in event, accepting linked-ID sender', id);
+function isOwner(id, replyTo) {
+  const digits = String(id || '').replace(/\D/g, '');
+  const alt = String(replyTo || '').replace(/\D/g, '');
+  return OWNER_IDS.some((a) => (digits && (digits.endsWith(a) || a.endsWith(digits))) || (alt && (alt.endsWith(a) || a.endsWith(alt))));
+}
+
+// Keep it sane with strangers: cap replies per sender and drop repeated text
+// (WhatsApp retries the same event after a slow ack).
+const RATE_MAX = Number(process.env.RATE_MAX || 8);
+const RATE_WINDOW_MS = 60 * 1000;
+const seen = new Map(); // sender -> { times: number[], lastText: string, lastAt: number }
+
+function throttled(id, text) {
+  const now = Date.now();
+  const rec = seen.get(id) || { times: [], lastText: '', lastAt: 0 };
+  if (rec.lastText === text && now - rec.lastAt < 15000) {
+    console.log('[skip] duplicate within 15s:', id);
     return true;
   }
-  if (!ALLOWED.length) return true;
-  const digits = String(id).replace(/\D/g, '');
-  return ALLOWED.some((a) => digits.endsWith(a) || a.endsWith(digits));
+  rec.times = rec.times.filter((t) => now - t < RATE_WINDOW_MS);
+  if (rec.times.length >= RATE_MAX) {
+    console.log('[skip] rate limit:', id, rec.times.length + ' in last minute');
+    rec.lastText = text; rec.lastAt = now;
+    seen.set(id, rec);
+    return true;
+  }
+  rec.times.push(now); rec.lastText = text; rec.lastAt = now;
+  if (seen.size > 5000) seen.clear();
+  seen.set(id, rec);
+  return false;
 }
 
 async function onIncoming(from, text, replyTo) {
   if (!text || !text.trim()) return;
-  if (!isAllowed(from, replyTo)) {
-    console.log('[skip] sender not allowed:', from);
-    return;
-  }
-  console.log('[in]', from, '::', text.replace(/\n/g, ' / ').slice(0, 200));
+  if (throttled(from, text)) return;
+  const guest = !isOwner(from, replyTo);
+  console.log('[in]', from, guest ? '(guest)' : '(owner)', '::', text.replace(/\n/g, ' / ').slice(0, 200));
   const t0 = Date.now();
   try {
-    const answer = await reply(from, text);
+    const answer = await reply(from, text, { guest });
     console.log('[out]', from, '(' + (Date.now() - t0) + 'ms)', '::', answer.replace(/\n/g, ' / ').slice(0, 300));
     await transport.send(replyTo || from, answer);
   } catch (e) {
@@ -115,11 +135,26 @@ const server = http.createServer(async (req, res) => {
       const text = String(body.text || '').trim();
       if (!text) return sendJson(res, 400, { error: 'empty text' });
       try {
-        const answer = await reply(userId, text);
+        const answer = await reply(userId, text, { guest: body.guest === true });
         return sendJson(res, 200, { reply: answer });
       } catch (e) {
         return sendJson(res, 502, { error: e.message });
       }
+    }
+
+    // Test-only: run the real inbound path with a sender id that cannot receive
+    // anything (the reply target is a dead JID), so the guest path can be proven
+    // without messaging a real person. Disabled unless SIM_TOKEN is set.
+    if (req.method === 'POST' && url.pathname === '/api/simulate-inbound') {
+      const simToken = process.env.SIM_TOKEN || '';
+      const raw = await readBody(req);
+      let body = {};
+      try { body = JSON.parse(raw || '{}'); } catch { return sendJson(res, 400, { error: 'bad json' }); }
+      if (!simToken || body.token !== simToken) return sendJson(res, 404, { error: 'not found' });
+      const from = String(body.from || '999999999999');
+      const deadJid = from.replace(/\D/g, '') + '@s.whatsapp.net';
+      await onIncoming(from, String(body.text || ''), deadJid);
+      return sendJson(res, 200, { simulated: true, from: from, guest: !isOwner(from, deadJid) });
     }
 
     return sendJson(res, 404, { error: 'not found' });
