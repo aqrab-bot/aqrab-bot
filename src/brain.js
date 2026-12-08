@@ -65,7 +65,10 @@ function buildMessages(mem, userText) {
 async function callLLM(messages) {
   let lastErr = null;
   for (const p of PROVIDERS) {
-    const body = JSON.stringify({ model: p.model, messages, temperature: 0.5, referrer: REFERRER });
+    const payload = { model: p.model, messages, temperature: 0.5, referrer: REFERRER, max_tokens: 400 };
+    // gpt-oss reasons by default, which costs 30-40 s for a one-line reply.
+    if (/gpt-oss/i.test(p.model)) payload.reasoning_effort = 'low';
+    const body = JSON.stringify(payload);
     const headers = { 'Content-Type': 'application/json' };
     if (p.key) headers.Authorization = 'Bearer ' + p.key;
     const attempts = p.key ? 2 : 3;
