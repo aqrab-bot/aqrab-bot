@@ -97,9 +97,17 @@ async function reset() {
 async function acquireLock(id, ttlSeconds) {
   const url = URL + '/set/' + encodeURIComponent(PREFIX + ':lock') + '/' + encodeURIComponent(id) + '?NX&EX=' + ttlSeconds;
   const res = await fetch(url, { method: 'POST', headers: { Authorization: 'Bearer ' + TOKEN, 'Content-Type': 'text/plain' }, body: id });
-  if (!res.ok) return false;
-  const j = await res.json().catch(() => ({}));
-  return j && j.result === 'OK';
+  if (res.ok) {
+    const j = await res.json().catch(() => ({}));
+    if (j && j.result === 'OK') return true;
+  }
+  // Already ours (restart, reconnect, or watchdog retry inside the same instance).
+  try {
+    const cur = await cmd(['get', PREFIX + ':lock']);
+    const holder = cur && cur.result;
+    if (holder === id) { await refreshLock(id, ttlSeconds); return true; }
+  } catch {}
+  return false;
 }
 async function refreshLock(id, ttlSeconds) {
   const url = URL + '/set/' + encodeURIComponent(PREFIX + ':lock') + '/' + encodeURIComponent(id) + '?EX=' + ttlSeconds;
