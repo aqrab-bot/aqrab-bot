@@ -4,6 +4,7 @@
 const path = require('node:path');
 const fs = require('node:fs');
 const { chunk } = require('./whatsapp');
+const authStore = require('./wa-auth-store');
 
 const AUTH_DIR = process.env.WA_AUTH_DIR || path.join(__dirname, '..', 'data', 'wa-auth');
 const PHONE = (process.env.WA_PAIRING_PHONE || '').replace(/\D/g, '');
@@ -26,8 +27,19 @@ async function start(h) {
   }
   const makeWASocket = baileys.default || baileys.makeWASocket;
   const { useMultiFileAuthState, DisconnectReason, Browsers } = baileys;
-  fs.mkdirSync(AUTH_DIR, { recursive: true });
-  const { state: authState, saveCreds } = await useMultiFileAuthState(AUTH_DIR);
+  let authState;
+  let saveCreds;
+  if (authStore.enabled()) {
+    const remote = await authStore.useRemoteAuthState();
+    authState = remote.state;
+    saveCreds = remote.saveCreds;
+  } else {
+    fs.mkdirSync(AUTH_DIR, { recursive: true });
+    const local = await useMultiFileAuthState(AUTH_DIR);
+    authState = local.state;
+    saveCreds = local.saveCreds;
+    console.log('[wa-web] no remote auth store configured, using local files');
+  }
 
   const connect = async () => {
     sock = makeWASocket({
@@ -82,18 +94,28 @@ async function start(h) {
     });
 
     sock.ev.on('messages.upsert', async (ev) => {
-      if (ev.type !== 'notify') return;
       for (const m of ev.messages || []) {
+        const k = m.key || {};
+        if (k.fromMe) continue;
+        const jid = k.remoteJid || '';
+        if (jid.endsWith('@g.us') || jid.endsWith('@broadcast') || jid.endsWith('@newsletter') || jid === 'status@broadcast') continue;
+        console.log('[upsert] type=' + ev.type + ' jid=' + jid + ' alt=' + (k.remoteJidAlt || '') + ' pn=' + (k.senderPn || ''));
+        if (ev.type !== 'notify') continue;
         try {
-          if (!m.message || m.key.fromMe) continue;
-          const jid = m.key.remoteJid || '';
-          if (!jid.endsWith('@s.whatsapp.net')) continue;
-          const text = m.message.conversation
-            || (m.message.extendedTextMessage && m.message.extendedTextMessage.text)
+          if (!m.message) continue;
+          const body = m.message;
+          const text = body.conversation
+            || (body.extendedTextMessage && body.extendedTextMessage.text)
+            || (body.imageMessage && body.imageMessage.caption)
+            || (body.videoMessage && body.videoMessage.caption)
             || '';
           if (!text.trim()) continue;
-          state.lastIn = { at: new Date().toISOString(), from: jid.split('@')[0], text: text.slice(0, 120) };
-          if (handlers.onMessage) await handlers.onMessage(jid.split('@')[0], text);
+          // WhatsApp may address a DM by linked-ID (@lid); the phone-number JID rides along.
+          const pnJid = k.remoteJidAlt || k.senderPn || '';
+          const replyJid = pnJid || jid;
+          const from = String(replyJid).split('@')[0].split(':')[0];
+          state.lastIn = { at: new Date().toISOString(), from: from, via: jid.endsWith('@lid') ? 'lid' : 'pn', text: text.slice(0, 120) };
+          if (handlers.onMessage) await handlers.onMessage(from, text, replyJid);
         } catch (e) { console.error('[wa-web] message error: ' + e.message); }
       }
     });
