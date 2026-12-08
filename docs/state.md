@@ -1,5 +1,19 @@
 # عقرب bot — state as of 2026-12-08 18:12 EET
 
+## Where it stands (2026-12-08 23:33): line unlinked, pairing blocked
+Number changed to +964 789 007 6836 (WA_PAIRING_PHONE). All old session keys wiped
+(851 keys). Fresh, single instance, empty store, still fails the same way every time:
+"logging in..." -> 401 Connection Failure -> a new pairing code -> repeat. So codes are
+issued but the socket dies before they can be used. Clean store and single instance rule
+out our side; suspect the number itself (no active WhatsApp account, or link attempts
+blocked after the earlier device removal). Next step is on the phone: confirm the account
+works and that Linked devices opens. Then call /api/re-pair once and read the code from
+/status within seconds.
+
+Bot behaviour is done and unverified live: answers any DM (no allowlist), groups and
+broadcasts skipped, own messages skipped, duplicate text <15 s dropped, 8 replies per
+sender per minute, guests get no personal detail about Abdo.
+
 ## 401 device_removed on deploy (2026-12-08 23:13)
 While deploying the open-to-everyone build the socket died with
 `conflict / type=device_removed` (401): the old Render instance and the new one
