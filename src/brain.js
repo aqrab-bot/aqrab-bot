@@ -2,15 +2,25 @@
 const memory = require('./memory');
 const { webSearch, fetchPage } = require('./tools');
 
-const RAW_BASE = (process.env.LLM_BASE_URL || 'https://text.pollinations.ai/openai').replace(/\/+$/, '');
-const API_KEY = process.env.LLM_API_KEY || '';
-const MODEL = process.env.LLM_MODEL || 'openai';
+const PROVIDERS = [];
+function addProvider(name, base, key, model) {
+  if (!base) return;
+  const url = /(\/chat\/completions|\/openai)$/.test(base) ? base : base.replace(/\/+$/, '') + '/chat/completions';
+  PROVIDERS.push({ name: name, url: url, key: key || '', model: model || 'openai' });
+}
+addProvider('primary', process.env.LLM_BASE_URL, process.env.LLM_API_KEY, process.env.LLM_MODEL);
+if (process.env.GEMINI_API_KEY) {
+  addProvider('gemini', 'https://generativelanguage.googleapis.com/v1beta/openai', process.env.GEMINI_API_KEY, process.env.GEMINI_MODEL || 'gemini-2.0-flash');
+}
+addProvider('pollinations', 'https://text.pollinations.ai/openai', '', 'openai');
+
 const REFERRER = process.env.LLM_REFERRER || 'abdo-assistant';
-const TIMEOUT_MS = Number(process.env.LLM_TIMEOUT_MS || 90000);
+const TIMEOUT_MS = Number(process.env.LLM_TIMEOUT_MS || 60000);
 const MAX_STEPS = 4;
 const MIN_GAP_MS = Number(process.env.LLM_MIN_GAP_MS || 1200);
 
-const endpoint = /(\/chat\/completions|\/openai)$/.test(RAW_BASE) ? RAW_BASE : RAW_BASE + '/chat/completions';
+const endpoint = PROVIDERS[0].url;
+const MODEL = PROVIDERS[0].model;
 
 // One global gate: free tiers rate-limit per IP, so calls are spaced and serialized.
 let chain = Promise.resolve();
@@ -49,40 +59,50 @@ function buildMessages(mem, userText) {
 }
 
 async function callLLM(messages) {
-  const body = JSON.stringify({ model: MODEL, messages, temperature: 0.5, referrer: REFERRER });
-  const headers = { 'Content-Type': 'application/json' };
-  if (API_KEY) headers.Authorization = 'Bearer ' + API_KEY;
   let lastErr = null;
-  for (let attempt = 0; attempt < 4; attempt++) {
-    await gate();
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), TIMEOUT_MS);
-    try {
-      const res = await fetch(endpoint, { method: 'POST', headers, body, signal: ctrl.signal });
-      if (res.status === 402 || res.status === 429) {
-        const txt = await res.text();
-        const m = txt.match(/retry after (\d+)\s*s/i);
-        const waitMs = m ? (Number(m[1]) + 2) * 1000 : 12000;
-        lastErr = new Error('LLM rate limited (' + res.status + ')');
-        await new Promise((r) => setTimeout(r, Math.min(waitMs, 70000)));
-        continue;
+  for (const p of PROVIDERS) {
+    const body = JSON.stringify({ model: p.model, messages, temperature: 0.5, referrer: REFERRER });
+    const headers = { 'Content-Type': 'application/json' };
+    if (p.key) headers.Authorization = 'Bearer ' + p.key;
+    const attempts = p.key ? 2 : 3;
+    for (let attempt = 0; attempt < attempts; attempt++) {
+      if (!p.key) await gate();
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), TIMEOUT_MS);
+      try {
+        const res = await fetch(p.url, { method: 'POST', headers, body, signal: ctrl.signal });
+        if (res.status === 402 || res.status === 429) {
+          const txt = await res.text();
+          const m = txt.match(/retry after (\d+)\s*s/i);
+          const waitMs = m ? (Number(m[1]) + 2) * 1000 : (p.key ? 1500 : 12000);
+          lastErr = new Error(p.name + ' rate limited (' + res.status + ')');
+          console.log('[llm] ' + p.name + ' rate limited, waiting ' + Math.round(waitMs / 1000) + 's');
+          if (attempt === attempts - 1) break;
+          await new Promise((r) => setTimeout(r, Math.min(waitMs, p.key ? 8000 : 70000)));
+          continue;
+        }
+        if (res.status >= 500) {
+          lastErr = new Error(p.name + ' HTTP ' + res.status);
+          await new Promise((r) => setTimeout(r, 1500 * (attempt + 1)));
+          continue;
+        }
+        if (!res.ok) {
+          lastErr = new Error(p.name + ' HTTP ' + res.status + ': ' + (await res.text()).slice(0, 200));
+          break;
+        }
+        const json = await res.json();
+        const content = json && json.choices && json.choices[0] && json.choices[0].message && json.choices[0].message.content;
+        if (typeof content !== 'string' || !content.trim()) { lastErr = new Error(p.name + ' returned empty content'); break; }
+        if (p !== PROVIDERS[0]) console.log('[llm] answered by fallback: ' + p.name);
+        return content;
+      } catch (e) {
+        lastErr = e;
+        await new Promise((r) => setTimeout(r, 1200));
+      } finally {
+        clearTimeout(timer);
       }
-      if (res.status >= 500) {
-        lastErr = new Error('LLM HTTP ' + res.status);
-        await new Promise((r) => setTimeout(r, 3000 * (attempt + 1)));
-        continue;
-      }
-      if (!res.ok) throw new Error('LLM HTTP ' + res.status + ': ' + (await res.text()).slice(0, 200));
-      const json = await res.json();
-      const content = json && json.choices && json.choices[0] && json.choices[0].message && json.choices[0].message.content;
-      if (typeof content !== 'string' || !content.trim()) throw new Error('LLM returned empty content');
-      return content;
-    } catch (e) {
-      lastErr = e;
-      await new Promise((r) => setTimeout(r, 2000));
-    } finally {
-      clearTimeout(timer);
     }
+    console.log('[llm] provider failed: ' + p.name + ' (' + (lastErr && lastErr.message) + ')');
   }
   throw lastErr || new Error('LLM failed');
 }
