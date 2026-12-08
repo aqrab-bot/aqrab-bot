@@ -30,7 +30,15 @@ async function getJSON(key) {
   if (Array.isArray(raw)) raw = raw[0];
   if (raw == null) return null;
   if (typeof raw !== 'string') return raw;
-  try { return JSON.parse(raw, BufferJSON.reviver); } catch (e) { return null; }
+  try {
+    let v = JSON.parse(raw, BufferJSON.reviver);
+    // Older writes stored a one-item array of the JSON string; unwrap it.
+    if (Array.isArray(v)) {
+      const inner = v[0];
+      v = typeof inner === 'string' ? JSON.parse(inner, BufferJSON.reviver) : inner;
+    }
+    return v;
+  } catch (e) { return null; }
 }
 
 async function setJSON(key, value) {
