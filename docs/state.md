@@ -1,5 +1,15 @@
 # عقرب bot — state as of 2026-12-08 18:12 EET
 
+## 401 device_removed on deploy (2026-12-08 23:13)
+While deploying the open-to-everyone build the socket died with
+`conflict / type=device_removed` (401): the old Render instance and the new one
+both held the socket on the same creds, so WhatsApp unlinked the device. Fixes
+now in the code: an Upstash lock (`aqrab:wa:lock`, 90 s TTL, refreshed every 30 s,
+released on SIGTERM) so only one instance opens the socket, and
+`POST /api/re-pair` (needs SIM_TOKEN) which clears the dead creds and requests a
+fresh pairing code. Recovering from a removal: call /api/re-pair, read the code
+from /status, enter it on the bot's phone (Linked devices > Link with phone number).
+
 ## Open to everyone (2026-12-08 23:15)
 Abdo asked the line to answer anyone, not just him. The sender allowlist is gone.
 Guards that stay: groups/broadcast/newsletter/status skipped, `fromMe` skipped (no
