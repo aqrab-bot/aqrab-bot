@@ -17,4 +17,5 @@ module.exports = {
   send: (to, text) => impl.sendText(to, text),
   start: (handlers) => (typeof impl.start === 'function' ? impl.start(handlers) : Promise.resolve()),
   status: () => (typeof impl.status === 'function' ? impl.status() : {}),
+  restart: (typeof impl.restart === 'function' ? () => impl.restart() : undefined),
 };
