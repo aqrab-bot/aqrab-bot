@@ -1,0 +1,42 @@
+# عقرب bot — state as of 2026-12-08 18:12 EET
+
+## Where it runs
+- Repo: github.com/aqrab-bot/aqrab-bot (public). Render service `srv-dcc240l9fdbs73d9v380`,
+  https://aqrab-bot.onrender.com, Free plan, Docker. Manual deploys only (no auto-deploy).
+- Transport switch: `TRANSPORT=whatsapp-web` (Baileys linked device). The Meta Cloud API
+  transport (`src/whatsapp.js` + `/webhook` in `src/server.js`) is written and unused.
+- Model: Cloudflare Workers AI via `LLM_BASE_URL=https://api.cloudflare.com/client/v4/accounts/<acct>/ai/v1`,
+  `LLM_MODEL=@cf/meta/llama-3.1-8b-instruct`. `src/brain.js` has a provider chain:
+  primary (keyed) -> gemini if GEMINI_API_KEY -> keyless pollinations fallback.
+- Session store: Upstash Redis REST (`WA_STORE_URL`, `WA_STORE_TOKEN`), keys under `aqrab:wa:*`,
+  implemented in `src/wa-auth-store.js`.
+
+## Bugs found and fixed (do not re-derive)
+1. `@lid` addressing. WhatsApp delivers a DM as `<id>@lid` with no phone JID (`alt`/`pn` empty).
+   The old filter only accepted `@s.whatsapp.net` and dropped every message silently.
+   Now: accept `@lid`, reply to the same JID, log every upsert as `[upsert]`.
+2. Allowlist. It can never match a `@lid` sender. `isAllowed()` now accepts linked-ID senders
+   and logs `[allow:lid]`.
+3. `/status` was blind: `const { state } = await useMultiFileAuthState()` shadowed the module
+   `state`. Renamed to `authState`.
+4. Upstash write path: `POST /set/<key>` with a JSON array body stored the array, so reads
+   returned a list instead of the session. Now writes the raw JSON string and unwraps the
+   legacy array on read.
+5. Zombie sockets: `connect()` created a new socket without `sock.end()` and without a single
+   reconnect guard, so reconnects stacked. Fixed with a `connecting` flag, one `retryTimer`,
+   and `removeAllListeners()` + `end()` before each new socket. Pushed, NOT deployed.
+
+## Open problem
+- After a clean link the socket closes with `code=408` on every reconnect while
+  `registered=true` (the store restores the session). 408 = WhatsApp closed the stream
+  (handshake/keepalive timeout), not a ban (that is 401/loggedOut). Suspected: free Render
+  instance (0.1 CPU, suspend on idle, ~50 s cold start) misses WhatsApp's handshake deadline,
+  made worse by bug 5.
+- Next run, if the linked-device route is revived: deploy the zombie-socket fix, then ONE clean
+  pairing with the fixed store in place, then a restart test (deploy/restart and confirm
+  `connected:true` with no new code). If 408 persists, the host is the limit: Oracle Cloud free
+  tier keeps a process running, or move to the Meta route where no socket is held.
+
+## Not built
+- Vision: image messages are ignored when they have no caption and the model never sees the
+  picture. Cloudflare has vision models on the same account.
