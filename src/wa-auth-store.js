@@ -25,12 +25,21 @@ async function cmd(parts, body) {
 
 async function getJSON(key) {
   const r = await cmd(['get', key]);
-  if (!r || r.result == null) return null;
-  try { return JSON.parse(r.result, BufferJSON.reviver); } catch (e) { return null; }
+  let raw = r && r.result;
+  // Upstash returns the stored value; older writes wrapped it in a one-item array.
+  if (Array.isArray(raw)) raw = raw[0];
+  if (raw == null) return null;
+  if (typeof raw !== 'string') return raw;
+  try { return JSON.parse(raw, BufferJSON.reviver); } catch (e) { return null; }
 }
 
 async function setJSON(key, value) {
-  await cmd(['set', key], [JSON.stringify(value, BufferJSON.replacer)]);
+  const res = await fetch(URL + '/set/' + encodeURIComponent(key), {
+    method: 'POST',
+    headers: { Authorization: 'Bearer ' + TOKEN, 'Content-Type': 'text/plain' },
+    body: JSON.stringify(value, BufferJSON.replacer),
+  });
+  if (!res.ok) throw new Error('auth-store set ' + res.status + ' ' + (await res.text()).slice(0, 120));
 }
 
 async function useRemoteAuthState() {
