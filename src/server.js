@@ -13,7 +13,7 @@ function isAllowed(id) {
   return ALLOWED.some((a) => digits.endsWith(a) || a.endsWith(digits));
 }
 
-async function onIncoming(from, text) {
+async function onIncoming(from, text, replyTo) {
   if (!text || !text.trim()) return;
   if (!isAllowed(from)) {
     console.log('[skip] sender not allowed:', from);
@@ -24,7 +24,7 @@ async function onIncoming(from, text) {
   try {
     const answer = await reply(from, text);
     console.log('[out]', from, '(' + (Date.now() - t0) + 'ms)', '::', answer.replace(/\n/g, ' / ').slice(0, 300));
-    await transport.send(from, answer);
+    await transport.send(replyTo || from, answer);
   } catch (e) {
     console.error('[error]', e && e.message);
     try { await transport.send(from, 'حصلت مشكلة عندي، جرب تاني بعد شوية.'); } catch {}
