@@ -27,11 +27,11 @@ async function start(h) {
   const makeWASocket = baileys.default || baileys.makeWASocket;
   const { useMultiFileAuthState, DisconnectReason, Browsers } = baileys;
   fs.mkdirSync(AUTH_DIR, { recursive: true });
-  const { state, saveCreds } = await useMultiFileAuthState(AUTH_DIR);
+  const { state: authState, saveCreds } = await useMultiFileAuthState(AUTH_DIR);
 
   const connect = async () => {
     sock = makeWASocket({
-      auth: state,
+      auth: authState,
       browser: (Browsers && Browsers.ubuntu) ? Browsers.ubuntu('Chrome') : ['Ubuntu', 'Chrome', '22.04'],
       markOnlineOnConnect: false,
       syncFullHistory: false,
@@ -41,13 +41,18 @@ async function start(h) {
 
     if (PHONE && !sock.authState.creds.registered) {
       setTimeout(async () => {
-        try {
-          const code = await sock.requestPairingCode(PHONE);
-          state.pairingCode = code;
-          state.pairingCodeAt = new Date().toISOString();
-          console.log('[pairing-code] ' + code + ' at ' + state.pairingCodeAt);
-        } catch (e) {
-          console.error('[pairing-code] failed: ' + e.message);
+        for (let attempt = 1; attempt <= 3; attempt++) {
+          try {
+            const code = await sock.requestPairingCode(PHONE);
+            state.pairingCode = code;
+            state.pairingCodeAt = new Date().toISOString();
+            console.log('[pairing-code] ' + code + ' at ' + state.pairingCodeAt);
+            return;
+          } catch (e) {
+            state.lastError = 'pairing failed: ' + e.message;
+            console.error('[pairing-code] attempt ' + attempt + ' failed: ' + e.message);
+            await new Promise((r) => setTimeout(r, 5000));
+          }
         }
       }, 4000);
     }
