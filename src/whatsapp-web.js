@@ -84,6 +84,12 @@ async function start(h) {
 
     if (PHONE && !sock.authState.creds.registered) {
       setTimeout(async () => {
+        // Do not ask WhatsApp for a new code on every reconnect: a code storm is
+        // what gets a number rate-limited while it is already failing to pair.
+        if (state.pairingCodeAt && Date.now() - Date.parse(state.pairingCodeAt) < 120000) {
+          console.log('[pairing-code] last code is under 2 min old, waiting');
+          return;
+        }
         for (let attempt = 1; attempt <= 3; attempt++) {
           try {
             const code = await sock.requestPairingCode(PHONE);
@@ -123,12 +129,13 @@ async function start(h) {
           console.error('[wa] logged out - a new pairing is needed');
           return;
         }
-        console.log('[wa] retrying in 10s (registered=' + Boolean(registered) + ')');
+        const wait = registered ? 10000 : 30000;
+        console.log('[wa] retrying in ' + (wait / 1000) + 's (registered=' + Boolean(registered) + ')');
         if (!retryTimer) {
           retryTimer = setTimeout(() => {
             retryTimer = null;
             connect().catch((e) => console.error('[wa] reconnect failed: ' + e.message));
-          }, 10000);
+          }, wait);
         }
       }
     });
