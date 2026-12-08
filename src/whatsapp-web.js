@@ -9,6 +9,9 @@ const authStore = require('./wa-auth-store');
 const AUTH_DIR = process.env.WA_AUTH_DIR || path.join(__dirname, '..', 'data', 'wa-auth');
 const PHONE = (process.env.WA_PAIRING_PHONE || '').replace(/\D/g, '');
 
+const INSTANCE_ID = process.env.INSTANCE_ID || ('i-' + Math.random().toString(36).slice(2, 10));
+let lockTimer = null;
+let connectFn = null;
 let sock = null;
 let handlers = {};
 let connecting = false;
@@ -46,6 +49,17 @@ async function start(h) {
   const connect = async () => {
     if (connecting) return;
     connecting = true;
+    if (authStore.enabled()) {
+      const got = await authStore.acquireLock(INSTANCE_ID, 90);
+      if (!got) {
+        connecting = false;
+        console.log('[wa-lock] another instance holds the socket; retrying in 20s');
+        setTimeout(() => { connect().catch((e) => console.error('[wa-lock] retry failed: ' + e.message)); }, 20000);
+        return;
+      }
+      if (lockTimer) clearInterval(lockTimer);
+      lockTimer = setInterval(() => { authStore.refreshLock(INSTANCE_ID, 90).catch(() => {}); }, 30000);
+    }
     if (sock) {
       try { sock.ev.removeAllListeners(); } catch {}
       try { sock.end(undefined); } catch {}
@@ -142,6 +156,7 @@ async function start(h) {
     });
   };
 
+  connectFn = connect;
   try { await connect(); } finally { connecting = false; }
 
   // Watchdog: a free instance can be throttled long enough for the socket to die
@@ -166,4 +181,21 @@ async function sendText(to, text) {
   return { simulated: false };
 }
 
-module.exports = { start, sendText, configured, status };
+async function restart() {
+  // Used after a device removal: clear the dead creds so a pairing code is requested.
+  if (authStore.enabled()) await authStore.reset();
+  if (sock) { try { sock.ev.removeAllListeners(); } catch {} try { sock.end(undefined); } catch {} sock = null; }
+  state.connected = false;
+  state.lastError = null;
+  state.pairingCode = null;
+  connecting = false;
+  if (connectFn) await connectFn();
+  return status();
+}
+
+process.on('SIGTERM', async () => {
+  if (authStore.enabled()) { try { await authStore.releaseLock(INSTANCE_ID); } catch {} }
+  process.exit(0);
+});
+
+module.exports = { start, sendText, configured, status, restart };
