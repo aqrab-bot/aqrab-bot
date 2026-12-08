@@ -11,6 +11,8 @@ const PHONE = (process.env.WA_PAIRING_PHONE || '').replace(/\D/g, '');
 
 let sock = null;
 let handlers = {};
+let connecting = false;
+let retryTimer = null;
 const state = { connected: false, user: null, lastIn: null, lastOut: null, lastError: null, pairingCode: null, pairingCodeAt: null };
 
 function configured() { return true; }
@@ -42,6 +44,13 @@ async function start(h) {
   }
 
   const connect = async () => {
+    if (connecting) return;
+    connecting = true;
+    if (sock) {
+      try { sock.ev.removeAllListeners(); } catch {}
+      try { sock.end(undefined); } catch {}
+      sock = null;
+    }
     sock = makeWASocket({
       auth: authState,
       browser: (Browsers && Browsers.ubuntu) ? Browsers.ubuntu('Chrome') : ['Ubuntu', 'Chrome', '22.04'],
@@ -78,6 +87,7 @@ async function start(h) {
       const { connection, lastDisconnect, qr } = u;
       if (qr) console.log('[qr] new QR ready (scan from the dedicated phone)');
       if (connection === 'open') {
+        connecting = false;
         state.connected = true;
         state.user = (sock.user && sock.user.id) || null;
         console.log('[wa] connected as ' + state.user);
@@ -86,6 +96,7 @@ async function start(h) {
         const code = lastDisconnect && lastDisconnect.error && lastDisconnect.error.output
           ? lastDisconnect.error.output.statusCode : 'unknown';
         state.connected = false;
+        connecting = false;
         state.lastError = 'closed code=' + code;
         console.log('[wa] connection closed, code=' + code);
         const registered = sock.authState && sock.authState.creds && sock.authState.creds.registered;
@@ -94,7 +105,12 @@ async function start(h) {
           return;
         }
         console.log('[wa] retrying in 10s (registered=' + Boolean(registered) + ')');
-        setTimeout(() => { connect().catch((e) => console.error('[wa] reconnect failed: ' + e.message)); }, 10000);
+        if (!retryTimer) {
+          retryTimer = setTimeout(() => {
+            retryTimer = null;
+            connect().catch((e) => console.error('[wa] reconnect failed: ' + e.message));
+          }, 10000);
+        }
       }
     });
 
@@ -126,18 +142,14 @@ async function start(h) {
     });
   };
 
-  await connect();
+  try { await connect(); } finally { connecting = false; }
 
   // Watchdog: a free instance can be throttled long enough for the socket to die
   // without the close handler firing. Reconnect from the stored creds.
-  let reconnecting = false;
   setInterval(() => {
-    if (state.connected || reconnecting) return;
-    reconnecting = true;
+    if (state.connected || connecting || retryTimer) return;
     console.log('[wa] watchdog: socket down, reconnecting');
-    connect()
-      .catch((e) => console.error('[wa] watchdog reconnect failed: ' + e.message))
-      .finally(() => { reconnecting = false; });
+    connect().catch((e) => console.error('[wa] watchdog reconnect failed: ' + e.message));
   }, 60000);
 }
 
