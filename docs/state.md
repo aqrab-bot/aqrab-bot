@@ -1,5 +1,14 @@
 # عقرب bot — state as of 2026-12-08 18:12 EET
 
+## Open to everyone (2026-12-08 23:15)
+Abdo asked the line to answer anyone, not just him. The sender allowlist is gone.
+Guards that stay: groups/broadcast/newsletter/status skipped, `fromMe` skipped (no
+self-loops), duplicate text within 15 s dropped, 8 replies per sender per minute.
+Guest mode: a sender who is not in OWNER_IDS (default lid 254360932110591 + his phone)
+gets the same persona but no personal context and is told plainly when a request is
+beyond it. `POST /api/simulate-inbound` (needs SIM_TOKEN, replies to a dead JID)
+exercises the real inbound path without messaging a person.
+
 ## Where it runs
 - Repo: github.com/aqrab-bot/aqrab-bot (public). Render service `srv-dcc240l9fdbs73d9v380`,
   https://aqrab-bot.onrender.com, Free plan, Docker. Manual deploys only (no auto-deploy).
