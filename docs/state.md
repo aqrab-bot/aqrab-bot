@@ -28,10 +28,15 @@
 
 ## Latency (solved 2026-12-08 ~22:45 EET)
 - `@cf/meta/llama-3.1-8b-instruct` is DEPRECATED (since 2026-05-30) and errors instantly.
-  Current model: `@cf/openai/gpt-oss-20b`.
+  Current model: `@cf/openai/gpt-oss-120b` with `reasoning_effort: 'low'` and `max_tokens: 300`.
 - gpt-oss reasons before answering: 40 s for a one-line reply. `reasoning_effort: 'low'`
   (set in `src/brain.js` for any gpt-oss model) takes it to ~0.5 s. `max_tokens: 400`.
-- Measured on the live service: 739 ms, 515 ms warm; ~20-25 s first request after the
+- Model choice (2026-12-08 ~23:05): 20B with reasoning off was fast but dumb ("عبيطة جدا").
+  120B with reasoning low is both: ~1.2 s casual, ~4.2-4.4 s on hard questions. Rejected:
+  llama-3.3-70b (6.4 s, generic), qwen3.8-27b (12 s), gemma-4-26b (13 s, empty answer),
+  deepseek-flash (not on the free plan). The system prompt now carries his context:
+  Abdo, Egyptian Arabic, short practical answers, Lamma on Supabase, this line itself.
+- Earlier measurements on 20B: 739 ms, 515 ms warm; ~20-25 s first request after the
   instance was asleep (Render free cold start; the 10-minute keep-warm ping prevents it).
 - The Render env `LLM_API_KEY` had been set to a Cloudflare token ID (invalid), so every
   reply silently fell back to the keyless model. Real tokens are 53 chars and verify at
