@@ -57,8 +57,8 @@ async function start(h) {
         setTimeout(() => { connect().catch((e) => console.error('[wa-lock] retry failed: ' + e.message)); }, 20000);
         return;
       }
-      if (lockTimer) clearInterval(lockTimer);
-      lockTimer = setInterval(() => { authStore.refreshLock(INSTANCE_ID, 90).catch(() => {}); }, 30000);
+      // Refreshed only while a socket is open (see 'open' below): a logged-out
+      // instance must not keep the lock, or the next one can never connect.
     }
     if (sock) {
       try { sock.ev.removeAllListeners(); } catch {}
@@ -103,6 +103,10 @@ async function start(h) {
       if (connection === 'open') {
         connecting = false;
         state.connected = true;
+        if (authStore.enabled()) {
+          if (lockTimer) clearInterval(lockTimer);
+          lockTimer = setInterval(() => { authStore.refreshLock(INSTANCE_ID, 90).catch(() => {}); }, 30000);
+        }
         state.user = (sock.user && sock.user.id) || null;
         console.log('[wa] connected as ' + state.user);
       }
@@ -112,6 +116,8 @@ async function start(h) {
         state.connected = false;
         connecting = false;
         state.lastError = 'closed code=' + code;
+        if (lockTimer) { clearInterval(lockTimer); lockTimer = null; }
+        if (authStore.enabled()) { authStore.releaseLock(INSTANCE_ID).catch(() => {}); }
         console.log('[wa] connection closed, code=' + code);
         const registered = sock.authState && sock.authState.creds && sock.authState.creds.registered;
         if ((code === DisconnectReason.loggedOut || code === 401) && registered) {
