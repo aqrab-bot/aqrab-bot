@@ -142,6 +142,17 @@ const server = http.createServer(async (req, res) => {
       }
     }
 
+    if (req.method === 'POST' && url.pathname === '/api/re-pair') {
+      const simToken = process.env.SIM_TOKEN || '';
+      const raw = await readBody(req);
+      let body = {};
+      try { body = JSON.parse(raw || '{}'); } catch { return sendJson(res, 400, { error: 'bad json' }); }
+      if (!simToken || body.token !== simToken) return sendJson(res, 404, { error: 'not found' });
+      if (typeof transport.restart !== 'function') return sendJson(res, 400, { error: 'transport cannot restart' });
+      const st = await transport.restart();
+      return sendJson(res, 200, { restarted: true, wa: st });
+    }
+
     // Test-only: run the real inbound path with a sender id that cannot receive
     // anything (the reply target is a dead JID), so the guest path can be proven
     // without messaging a real person. Disabled unless SIM_TOKEN is set.
