@@ -133,6 +133,7 @@ async function sendText(to, text) {
   for (const part of chunk(text)) {
     await sock.sendMessage(jid, { text: part });
   }
+  state.lastOut = { at: new Date().toISOString(), to: jid, chars: String(text).length };
   return { simulated: false };
 }
 
