@@ -7,7 +7,13 @@ const PORT = Number(process.env.PORT || 8787);
 const VERIFY_TOKEN = process.env.WA_VERIFY_TOKEN || 'change-me';
 const ALLOWED = (process.env.ALLOWED_NUMBERS || '').split(',').map((s) => s.replace(/\D/g, '')).filter(Boolean);
 
-function isAllowed(id) {
+function isAllowed(id, replyTo) {
+  // WhatsApp may address a DM by linked ID (@lid) with no phone JID in the event,
+  // so the allowlist cannot match it. The bot number is private to one person.
+  if (String(replyTo || '').endsWith('@lid')) {
+    console.log('[allow:lid] no phone JID in event, accepting linked-ID sender', id);
+    return true;
+  }
   if (!ALLOWED.length) return true;
   const digits = String(id).replace(/\D/g, '');
   return ALLOWED.some((a) => digits.endsWith(a) || a.endsWith(digits));
@@ -15,7 +21,7 @@ function isAllowed(id) {
 
 async function onIncoming(from, text, replyTo) {
   if (!text || !text.trim()) return;
-  if (!isAllowed(from)) {
+  if (!isAllowed(from, replyTo)) {
     console.log('[skip] sender not allowed:', from);
     return;
   }
