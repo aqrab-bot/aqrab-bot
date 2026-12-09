@@ -17,6 +17,10 @@ function isOwner(id, replyTo) {
 
 // Keep it sane with strangers: cap replies per sender and drop repeated text
 // (WhatsApp retries the same event after a slow ack).
+// The public path stays closed until guest isolation is proven: with PUBLIC_OPEN
+// unset only the owner gets a reply. Nothing about Abdo is shared with guests
+// either way - this is the gate, not the isolation.
+const PUBLIC_OPEN = String(process.env.PUBLIC_OPEN || 'false').toLowerCase() === 'true';
 const RATE_MAX = Number(process.env.RATE_MAX || 8);
 const RATE_WINDOW_MS = 60 * 1000;
 const seen = new Map(); // sender -> { times: number[], lastText: string, lastAt: number }
@@ -41,19 +45,26 @@ function throttled(id, text) {
   return false;
 }
 
-async function onIncoming(from, text, replyTo) {
-  if (!text || !text.trim()) return;
-  if (throttled(from, text)) return;
+async function onIncoming(from, text, replyTo, opts) {
+  if (!text || !text.trim()) return { skipped: 'empty' };
   const guest = !isOwner(from, replyTo);
+  if (guest && !PUBLIC_OPEN) {
+    console.log('[gate] public path closed, ignoring', from);
+    return { skipped: 'gate' };
+  }
+  if (throttled(from, text)) return { skipped: 'throttled' };
   console.log('[in]', from, guest ? '(guest)' : '(owner)', '::', text.replace(/\n/g, ' / ').slice(0, 200));
   const t0 = Date.now();
   try {
     const answer = await reply(from, text, { guest });
-    console.log('[out]', from, '(' + (Date.now() - t0) + 'ms)', '::', answer.replace(/\n/g, ' / ').slice(0, 300));
-    await transport.send(replyTo || from, answer);
+    const ms = Date.now() - t0;
+    console.log('[out]', from, guest ? '(guest)' : '(owner)', '(' + ms + 'ms)', '::', answer.replace(/\n/g, ' / ').slice(0, 300));
+    if (!(opts && opts.dry)) await transport.send(replyTo || from, answer);
+    return { answer, ms, guest };
   } catch (e) {
     console.error('[error]', e && e.message);
-    try { await transport.send(from, 'حصلت مشكلة عندي، جرب تاني بعد شوية.'); } catch {}
+    if (!(opts && opts.dry)) { try { await transport.send(from, 'حصلت مشكلة عندي، جرب تاني بعد شوية.'); } catch {} }
+    return { error: e && e.message };
   }
 }
 
@@ -164,8 +175,9 @@ const server = http.createServer(async (req, res) => {
       if (!simToken || body.token !== simToken) return sendJson(res, 404, { error: 'not found' });
       const from = String(body.from || '999999999999');
       const deadJid = from.replace(/\D/g, '') + '@s.whatsapp.net';
-      await onIncoming(from, String(body.text || ''), deadJid);
-      return sendJson(res, 200, { simulated: true, from: from, guest: !isOwner(from, deadJid) });
+      // dry by default: nothing is ever sent to a real number from here.
+      const out = await onIncoming(from, String(body.text || ''), deadJid, { dry: body.dry !== false });
+      return sendJson(res, 200, { simulated: true, from: from, publicOpen: PUBLIC_OPEN, owner: isOwner(from, deadJid), out: out || null });
     }
 
     return sendJson(res, 404, { error: 'not found' });
