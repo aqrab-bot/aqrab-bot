@@ -10,6 +10,10 @@ const AUTH_DIR = process.env.WA_AUTH_DIR || path.join(__dirname, '..', 'data', '
 const PHONE = (process.env.WA_PAIRING_PHONE || '').replace(/\D/g, '');
 
 const PAIR_MAX = Number(process.env.PAIR_MAX_ATTEMPTS || 1);
+// Pairing is off on boot by default: a deploy must never spend a link attempt.
+// POST /api/re-pair turns it on for exactly one attempt.
+const PAIR_ON_BOOT = String(process.env.PAIR_ON_BOOT || 'false').toLowerCase() === 'true';
+let forcePair = false;
 let pairAttempts = 0;
 const INSTANCE_ID = process.env.INSTANCE_ID || ('i-' + Math.random().toString(36).slice(2, 10));
 let lockTimer = null;
@@ -89,6 +93,10 @@ async function start(h) {
         // One code per process, by design. Asking again on every reconnect is what
         // gets a number rate-limited while pairing is already failing. A new
         // attempt needs POST /api/re-pair (which restarts the transport).
+        if (!PAIR_ON_BOOT && !forcePair) {
+          console.log('[pairing-code] pairing off on boot; waiting for /api/re-pair');
+          return;
+        }
         if (pairAttempts >= PAIR_MAX) {
           console.log('[pairing-code] attempts exhausted (' + pairAttempts + '), waiting for /api/re-pair');
           return;
@@ -205,6 +213,7 @@ async function restart() {
   state.lastError = null;
   state.pairingCode = null;
   pairAttempts = 0;
+  forcePair = true;
   connecting = false;
   if (connectFn) await connectFn();
   return status();
