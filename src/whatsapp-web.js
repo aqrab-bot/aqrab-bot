@@ -9,6 +9,8 @@ const authStore = require('./wa-auth-store');
 const AUTH_DIR = process.env.WA_AUTH_DIR || path.join(__dirname, '..', 'data', 'wa-auth');
 const PHONE = (process.env.WA_PAIRING_PHONE || '').replace(/\D/g, '');
 
+const PAIR_MAX = Number(process.env.PAIR_MAX_ATTEMPTS || 1);
+let pairAttempts = 0;
 const INSTANCE_ID = process.env.INSTANCE_ID || ('i-' + Math.random().toString(36).slice(2, 10));
 let lockTimer = null;
 let connectFn = null;
@@ -84,12 +86,14 @@ async function start(h) {
 
     if (PHONE && !sock.authState.creds.registered) {
       setTimeout(async () => {
-        // Do not ask WhatsApp for a new code on every reconnect: a code storm is
-        // what gets a number rate-limited while it is already failing to pair.
-        if (state.pairingCodeAt && Date.now() - Date.parse(state.pairingCodeAt) < 120000) {
-          console.log('[pairing-code] last code is under 2 min old, waiting');
+        // One code per process, by design. Asking again on every reconnect is what
+        // gets a number rate-limited while pairing is already failing. A new
+        // attempt needs POST /api/re-pair (which restarts the transport).
+        if (pairAttempts >= PAIR_MAX) {
+          console.log('[pairing-code] attempts exhausted (' + pairAttempts + '), waiting for /api/re-pair');
           return;
         }
+        pairAttempts++;
         for (let attempt = 1; attempt <= 3; attempt++) {
           try {
             const code = await sock.requestPairingCode(PHONE);
@@ -129,7 +133,7 @@ async function start(h) {
           console.error('[wa] logged out - a new pairing is needed');
           return;
         }
-        const wait = registered ? 10000 : 30000;
+        const wait = registered ? 10000 : 60000;
         console.log('[wa] retrying in ' + (wait / 1000) + 's (registered=' + Boolean(registered) + ')');
         if (!retryTimer) {
           retryTimer = setTimeout(() => {
@@ -200,6 +204,7 @@ async function restart() {
   state.connected = false;
   state.lastError = null;
   state.pairingCode = null;
+  pairAttempts = 0;
   connecting = false;
   if (connectFn) await connectFn();
   return status();
