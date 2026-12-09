@@ -1,11 +1,34 @@
 # عقرب bot — state as of 2026-12-08 18:12 EET
 
+## Public path: gated, proven, then opened (2026-12-09 06:56)
+PUBLIC_OPEN controls it. Unset = owner only, every other sender dropped before the
+model ("[gate] public path closed"). Proven first: guest message returned
+{"skipped":"gate"}. Guests get CORE_RULES + GUEST_PROMPT only: no city, no work, no
+projects, no numbers, no memory notes, no account access. Probes answered with "ده رقم
+خاص بعبدو، مش هقدر أتكلم عنه" (1351 ms); a normal guest question still gets a real
+answer (1346 ms); the owner's own number still gets the personalised answer (1131 ms).
+Then PUBLIC_OPEN=true was set and redeployed.
+
+/api/simulate-inbound (SIM_TOKEN, dry by default) runs the real inbound path and returns
+the answer without sending anything.
+
+## Meta Cloud API, verified 2026-12-09
+- Charged per delivered message, business to user only; user-to-business is not charged.
+- 1,000 delivered service messages per month per number free, no rollover.
+- No payment method: Meta delivers inside the free tier and stops after it, no billing.
+  No monthly platform fee.
+- A number already in use on WhatsApp cannot be registered unless deleted from the app
+  first (deletes that WhatsApp account and its chats). Needs a business portfolio,
+  a two-step verification PIN, and SMS/voice verification.
+
 ## Pairing attempts: one per process (2026-12-09 06:40)
 Confirmed with a clean store and a single instance: the noise handshake succeeds
 ("connected to WA"), the pairing code is issued, and WhatsApp closes the socket 1 s
 later with `[wa] connection closed, code=401`. The first clean attempt at 06:36 held
 63 s, the next at 06:38 held 1 s, so it is degrading: code requests are being throttled.
-So the bot now asks for exactly one code per process (PAIR_MAX_ATTEMPTS, default 1) and
+Pairing is off on boot now (PAIR_ON_BOOT default false): a deploy must never spend an
+attempt, and /api/re-pair turns it on for exactly one. So the bot asks for one code per
+process (PAIR_MAX_ATTEMPTS, default 1) and
 waits 60 s between reconnects while unregistered. A new attempt needs POST /api/re-pair.
 Next attempt should be a single shot with the phone in hand, code entered within seconds;
 if that fails the linked-device route is likely blocked for this number and the official
