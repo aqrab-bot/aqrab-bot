@@ -1,5 +1,16 @@
 # عقرب bot — state as of 2026-12-08 18:12 EET
 
+## Pairing attempts: one per process (2026-12-09 06:40)
+Confirmed with a clean store and a single instance: the noise handshake succeeds
+("connected to WA"), the pairing code is issued, and WhatsApp closes the socket 1 s
+later with `[wa] connection closed, code=401`. The first clean attempt at 06:36 held
+63 s, the next at 06:38 held 1 s, so it is degrading: code requests are being throttled.
+So the bot now asks for exactly one code per process (PAIR_MAX_ATTEMPTS, default 1) and
+waits 60 s between reconnects while unregistered. A new attempt needs POST /api/re-pair.
+Next attempt should be a single shot with the phone in hand, code entered within seconds;
+if that fails the linked-device route is likely blocked for this number and the official
+Meta route is the fallback.
+
 ## Where it stands (2026-12-08 23:33): line unlinked, pairing blocked
 Number changed to +964 789 007 6836 (WA_PAIRING_PHONE). All old session keys wiped
 (851 keys). Fresh, single instance, empty store, still fails the same way every time:
